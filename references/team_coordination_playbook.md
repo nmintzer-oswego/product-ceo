@@ -313,3 +313,56 @@ Use the decision log template for every significant product decision:
 4. **Request structured data** — JSON output from research agents feeds directly into scripts
 5. **Give context** — include product name, industry, and key constraints in every agent prompt
 6. **One job per agent** — don't ask a single agent to research AND analyze AND recommend
+
+---
+
+## Working with Goal State
+
+When spawning agents for tasks tied to a goal, include goal context so agents understand the bigger picture.
+
+### Passing Goal Context to Agents
+
+Include the goal's `context` field and `key_files` from the tasks file in every agent prompt:
+
+```
+Use Task tool with:
+  subagent_type: "general-purpose"
+  prompt: |
+    ## Goal Context
+    Goal: [goal title]
+    Profit Signal: [type] — [hypothesis]
+    Key Files: [list from tasks file]
+
+    ## Your Task
+    [specific agent assignment]
+
+    ## Output Format
+    [expected structure]
+```
+
+### Mapping Agent Output Back to Tasks
+
+When an agent completes work related to a goal's subtask:
+
+1. Review the agent's output for quality and completeness
+2. Update the relevant subtask status in `state/goals/{goal-id}.tasks.json`:
+   - Set `status` to `completed`
+   - Fill in `actual_effort_weeks`
+   - Add notes about what was delivered
+3. If the agent's work was partial, keep the task `active` and note what remains
+4. Run `goal_tracker.py --action validate` to confirm the state is clean
+
+### Example: Agent Completing a Research Task
+
+```
+Goal: "Competitive analysis for Q2 planning" (goal-003)
+Task: "Research competitor pricing" (task-003-02, estimated 1 week)
+
+1. Spawn competitive-intel agent with goal context
+2. Agent returns structured competitor data
+3. Update task-003-02:
+   - status: "completed"
+   - actual_effort_weeks: 0.5
+   - notes: "Agent produced pricing data for 4 competitors, saved to competitors.json"
+4. Run competitive_matrix.py with the agent's output
+```

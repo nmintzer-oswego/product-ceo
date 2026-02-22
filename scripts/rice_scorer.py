@@ -8,6 +8,8 @@ and outputs a ranked Markdown table with tier recommendations.
 Usage:
     python scripts/rice_scorer.py --input features.json
     python scripts/rice_scorer.py --input features.json --format json
+    python scripts/rice_scorer.py --input features.json --profit-filter
+    python scripts/rice_scorer.py --input features.json --profit-filter --calibration cal.json
     cat features.json | python scripts/rice_scorer.py
 
 Input JSON format:
@@ -62,6 +64,104 @@ def validate_input(data: Dict) -> List[str]:
             if val is not None and not isinstance(val, (int, float)):
                 errors.append(f"Feature '{f.get('name', i)}': '{field}' must be a number, got {type(val).__name__}")
     return errors
+
+
+PROFIT_TIER_MULTIPLIERS = {
+    "direct_revenue": ("P0", 1.5),
+    "compliance": ("P0", 1.5),
+    "user_acquisition": ("P1", 1.2),
+    "retention": ("P1", 1.2),
+    "cost_reduction": ("P2", 1.0),
+    "strategic_positioning": ("P3", 0.8),
+}
+
+
+def apply_profit_filter(data: Dict) -> Dict:
+    """Filter features by profit signal. Returns filtered data and prints reasons for filtered items."""
+    features = data.get("features", [])
+    kept = []
+    for f in features:
+        name = f.get("name", "Unnamed")
+        ps = f.get("profit_signal")
+        if not ps or not isinstance(ps, dict):
+            print(f"FILTERED: '{name}' — no profit signal provided", file=sys.stderr)
+            continue
+        ps_type = ps.get("type", "")
+        ps_conf = ps.get("confidence", 0)
+        if ps_type not in PROFIT_TIER_MULTIPLIERS:
+            print(f"FILTERED: '{name}' — unknown profit signal type '{ps_type}'", file=sys.stderr)
+            continue
+        if isinstance(ps_conf, (int, float)) and ps_conf < 0.3:
+            print(f"FILTERED: '{name}' — profit signal confidence too low ({ps_conf:.0%} < 30%)", file=sys.stderr)
+            continue
+        kept.append(f)
+
+    filtered_count = len(features) - len(kept)
+    if filtered_count > 0:
+        print(f"\n{filtered_count} feature(s) filtered out by profit signal gate.\n", file=sys.stderr)
+
+    return {**data, "features": kept}
+
+
+def apply_tier_multipliers(results: List[Dict], features: List[Dict]) -> None:
+    """Apply profit signal tier multipliers to RICE scores."""
+    name_to_ps = {}
+    for f in features:
+        ps = f.get("profit_signal", {})
+        if isinstance(ps, dict):
+            name_to_ps[f.get("name", "")] = ps.get("type", "")
+
+    for r in results:
+        ps_type = name_to_ps.get(r["name"], "")
+        if ps_type in PROFIT_TIER_MULTIPLIERS:
+            tier, mult = PROFIT_TIER_MULTIPLIERS[ps_type]
+            r["rice_score"] = round(r["rice_score"] * mult, 1)
+            r["tier_multiplier"] = mult
+            r["profit_tier"] = tier
+        else:
+            r["tier_multiplier"] = 1.0
+            r["profit_tier"] = "-"
+
+
+def load_calibration(path: str) -> Dict:
+    """Load calibration data. Returns dict with effort_bias and confidence_bias."""
+    try:
+        with open(path, "r") as f:
+            cal = json.load(f)
+        return {
+            "effort_bias": cal.get("effort_bias", 1.0),
+            "confidence_bias": cal.get("confidence_bias", 1.0),
+        }
+    except (FileNotFoundError, json.JSONDecodeError) as e:
+        print(f"Warning: Could not load calibration from {path}: {e}", file=sys.stderr)
+        return {"effort_bias": 1.0, "confidence_bias": 1.0}
+
+
+def apply_calibration(data: Dict, calibration: Dict) -> Dict:
+    """Adjust effort and confidence values based on calibration biases."""
+    eb = calibration["effort_bias"]
+    cb = calibration["confidence_bias"]
+
+    if eb == 1.0 and cb == 1.0:
+        return data
+
+    adjusted = []
+    for f in data.get("features", []):
+        f_copy = dict(f)
+        if eb != 1.0 and "effort" in f_copy:
+            f_copy["effort"] = round(f_copy["effort"] * eb, 2)
+        if cb != 1.0 and "confidence" in f_copy:
+            f_copy["confidence"] = min(1.0, round(f_copy["confidence"] * cb, 3))
+        adjusted.append(f_copy)
+
+    notes = []
+    if eb != 1.0:
+        notes.append(f"effort x{eb}")
+    if cb != 1.0:
+        notes.append(f"confidence x{cb}")
+    print(f"Calibration applied: {', '.join(notes)}", file=sys.stderr)
+
+    return {**data, "features": adjusted}
 
 
 def calculate_rice(feature: Dict) -> float:
@@ -170,6 +270,10 @@ def main():
     parser.add_argument("--output", "-o", help="Path to write output (default: stdout)")
     parser.add_argument("--format", "-f", choices=["markdown", "json"], default="markdown",
                         help="Output format (default: markdown)")
+    parser.add_argument("--profit-filter", action="store_true",
+                        help="Filter features by profit signal and apply tier multipliers")
+    parser.add_argument("--calibration", "-c",
+                        help="Path to calibration.json for effort/confidence bias adjustment")
     args = parser.parse_args()
 
     if args.input:
@@ -187,7 +291,19 @@ def main():
             print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
+    if args.calibration:
+        calibration = load_calibration(args.calibration)
+        data = apply_calibration(data, calibration)
+
+    if args.profit_filter:
+        data = apply_profit_filter(data)
+
     results = score_features(data)
+
+    if args.profit_filter:
+        apply_tier_multipliers(results, data.get("features", []))
+        results.sort(key=lambda x: x["rice_score"], reverse=True)
+        assign_tiers(results)
 
     if args.format == "json":
         output = format_json(results)
