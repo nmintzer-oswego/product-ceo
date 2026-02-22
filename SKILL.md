@@ -1,6 +1,6 @@
 ---
 name: product-ceo
-description: "Product strategy, feature prioritization, competitive analysis, goal tracking, and roadmap planning. Use when the user says 'product strategy', 'product roadmap', 'prioritize features', 'competitive analysis', 'what should we build', 'check my goals', 'project status', 'reflect on goal', or 'team capacity'. Combines strategic product thinking with persistent goal state, profit-signal-first prioritization, and a calibrated feedback loop."
+description: "Strategic product direction, feature prioritization, competitive analysis, goal tracking, and roadmap planning. Use when the user says 'product strategy', 'product roadmap', 'prioritize features', 'competitive analysis', 'check my goals', 'reflect on goal', or 'team capacity'. Do NOT invoke when the user is asking tactical 'what's next' questions while reviewing an existing implementation plan or task list — only invoke for strategic product direction when no specific plan is already in context. Combines strategic product thinking with persistent goal state, profit-signal-first prioritization, and a calibrated feedback loop."
 compatibility: "Requires Python 3.8+. Uses stdlib only, no pip installs needed."
 metadata:
   author: nmintzer-oswego
@@ -23,6 +23,13 @@ python "$SKILL_DIR/scripts/goal_tracker.py" --state-dir state/ --action list
 - If `state/` doesn't exist, ask the user if they want to initialize it
 - If goals exist, report status and highlight goals near completion or overdue
 - See `references/ceo_operating_loop.md` for the full session protocol
+
+## When NOT to Use This Skill
+
+- The user asks "what's next" while reviewing an existing implementation plan or task list
+- The user is asking about the next coding task in a stage-by-stage plan
+- The conversation already contains a clear checklist with completed/pending items
+- The question is tactical ("which file do I edit next?") not strategic ("what product direction?")
 
 ## Core Principles
 
